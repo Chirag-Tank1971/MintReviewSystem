@@ -38,10 +38,13 @@ const ROLE_ALLOWED_VIEWS: Record<string, AppView[]> = ALL_ROLES.reduce((acc, rol
   return acc;
 }, {} as Record<string, AppView[]>);
 
-export function isViewPermitted(view: AppView, role?: string): boolean {
+export function isViewPermitted(view: AppView, role?: string, hrHead?: boolean): boolean {
   if (!role) return true;
   const allowed = ROLE_ALLOWED_VIEWS[role];
-  return allowed ? allowed.includes(view) : true;
+  if (allowed && !allowed.includes(view)) return false;
+  // Junior HR do not get the head-only screens (e.g. Import and export)
+  if (role === 'HR' && !hrHead && NAV_ITEMS.some((item) => item.id === view && item.hrHeadOnly)) return false;
+  return true;
 }
 
 function getInitialView(): AppView {

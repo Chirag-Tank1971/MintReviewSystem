@@ -10,11 +10,14 @@ import {
   invalidateAuthCache,
   revokeUserSessions,
   generateTempPassword,
+  isHrHead,
+  requireHrHead,
 } from '../auth.js';
 import { Employee, Department, Designation, Cycle, User, UserRole } from '../../src/types/index.js';
 import { syncEmployeeAppraisalsAndReviews, resyncUnscoredReviewKraSnapshots } from '../syncHelpers.js';
 import { sendNotificationEmail } from '../services/emailService.js';
 import { renderEmployeeWelcomeEmail } from '../services/emailTemplates.js';
+import { isHrHeadPost, checkHrHeadAppointment } from '../services/hrHead.js';
 
 export const mastersRouter = express.Router();
 
@@ -104,6 +107,29 @@ async function assignKraTemplateToEmployee(
   });
 
   return { id: clonedId, name: clonedTitle };
+}
+
+/**
+ * "Auto-assign": finds the KRA scorecard that was already created or uploaded for this
+ * employee (matched by employee id, or by employee code for KRAs uploaded before the
+ * employee record existed) and returns the most recently updated usable one.
+ * Returns undefined when there is none, which means the employee simply has no KRA.
+ */
+async function findOwnedKraTemplate(employee: { id: string; employeeCode: string }) {
+  const col = getDbCollection('kraTemplates');
+  const rows: any[] = await (
+    await col.find({ $or: [{ employeeId: employee.id }, { employeeCode: employee.employeeCode }] })
+  ).toArray();
+  const usable = rows.filter(
+    (t) =>
+      t.active !== false &&
+      Array.isArray(t.items) &&
+      t.items.length > 0 &&
+      // a code match must not borrow a scorecard that belongs to a different employee
+      (!t.employeeId || t.employeeId === employee.id)
+  );
+  usable.sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
+  return usable[0] as { id: string; title: string; employeeId?: string } | undefined;
 }
 
 // ==========================================
@@ -739,6 +765,7 @@ mastersRouter.get('/employees', async (req: AuthenticatedRequest, res: Response)
       e.userActive = u ? u.active !== false : false;
       if (u && u.role) {
         e.systemRole = u.role;
+        e.hrHead = u.role === 'HR' && u.hrHead === true;
       }
       if (u) {
         e.userId = u.id;
@@ -781,6 +808,7 @@ mastersRouter.get('/employees/:id', authorizeEmployeeAccess('id'), async (req: A
     employee.userActive = user ? user.active !== false : false;
     if (user && user.role) {
       employee.systemRole = user.role;
+      employee.hrHead = user.role === 'HR' && user.hrHead === true;
     }
     if (user) {
       employee.userId = user.id;
@@ -828,6 +856,15 @@ mastersRouter.post('/employees', requireRoles('SUPER_ADMIN', 'HR'), async (req: 
       companyName,
       customKras,
     } = req.body;
+
+    // Only the Super Admin hands out Super Admin; only the Super Admin or the HR Head creates HR accounts
+    const canManageHr = req.userRole === 'SUPER_ADMIN' || isHrHead(req.user);
+    if (systemRole === 'SUPER_ADMIN' && req.userRole !== 'SUPER_ADMIN') {
+      return res.status(403).json({ error: 'Only a Super Admin can assign the Super Admin role.' });
+    }
+    if (systemRole === 'HR' && !canManageHr) {
+      return res.status(403).json({ error: 'Only the HR Head can create or assign HR accounts.' });
+    }
 
     const empCol = getDbCollection('employees');
     const deptCol = getDbCollection('departments');
@@ -935,6 +972,13 @@ mastersRouter.post('/employees', requireRoles('SUPER_ADMIN', 'HR'), async (req: 
     // Fetch related names
     const dept = await deptCol.findOne({ id: departmentId });
     const cycle = await cyclesCol.findOne({ id: cycleId });
+
+    // HR department + Head of Department designation = the HR Head. Check before anything is saved.
+    const wantsHrHead = isHrHeadPost(dept, des) && status !== 'INACTIVE' && provisionLogin !== false;
+    if (wantsHrHead) {
+      const refusal = await checkHrHeadAppointment(req);
+      if (refusal) return res.status(refusal.status).json({ error: refusal.message });
+    }
     const startingPeriod = await getDbCollection('reviewPeriods').findOne({ id: startingReviewPeriodId });
 
     const exitDate = relievingDate || pastEmployeeDate || (status === 'INACTIVE' ? new Date().toISOString() : undefined);
@@ -952,9 +996,25 @@ mastersRouter.post('/employees', requireRoles('SUPER_ADMIN', 'HR'), async (req: 
         employeeCode: finalCode,
         name: name.trim(),
       });
-      if (cloned) {
-        assignedKraTemplateId = cloned.id;
-        assignedKraTemplateName = cloned.name;
+      if (!cloned) {
+        return res.status(400).json({ error: 'The selected KRA template no longer exists. Pick another template or build a custom scorecard.' });
+      }
+      assignedKraTemplateId = cloned.id;
+      assignedKraTemplateName = cloned.name;
+    }
+
+    // Auto-assign: pick up a KRA that was already uploaded or created for this employee's code
+    if (!assignedKraTemplateId && req.body?.autoAssignKra === true && (!Array.isArray(customKras) || customKras.length === 0)) {
+      const owned = await findOwnedKraTemplate({ id: newEmpId, employeeCode: finalCode });
+      if (owned) {
+        assignedKraTemplateId = owned.id;
+        assignedKraTemplateName = owned.title;
+        if (!owned.employeeId) {
+          await getDbCollection('kraTemplates').updateOne(
+            { id: owned.id },
+            { $set: { employeeId: newEmpId, employeeName: name.trim(), updatedAt: new Date().toISOString() } }
+          );
+        }
       }
     }
 
@@ -1075,10 +1135,13 @@ mastersRouter.post('/employees', requireRoles('SUPER_ADMIN', 'HR'), async (req: 
           } else {
             // Intelligent fallback based on designation keywords
             const desigLower = (des?.name || '').toLowerCase();
-            if (desigLower.includes('hr manager') || desigLower.includes('hr lead')) assignedRole = 'HR';
+            if ((desigLower.includes('hr manager') || desigLower.includes('hr lead')) && canManageHr) assignedRole = 'HR';
             else if (desigLower.includes('manager') || desigLower.includes('lead')) assignedRole = 'MANAGER';
             else if (desigLower.includes('vp') || desigLower.includes('director') || desigLower.includes('hod')) assignedRole = 'HOD';
           }
+
+          // The HR Head always has the HR role
+          if (wantsHrHead) assignedRole = 'HR';
 
           // Initial password generation or usage
           const tempPassword =
@@ -1094,11 +1157,17 @@ mastersRouter.post('/employees', requireRoles('SUPER_ADMIN', 'HR'), async (req: 
             name: newEmp.name,
             role: assignedRole,
             roleId: `role_${assignedRole.toLowerCase()}`,
+            ...(wantsHrHead ? { hrHead: true } : {}),
             active: newEmp.status !== 'INACTIVE',
             passwordHash: defaultHash,
             mustChangePassword: true,
             createdAt: new Date().toISOString(),
           });
+
+          if (wantsHrHead) {
+            await recordAuditLog(req.user!.id, req.user!.name, req.user!.role, 'USER_ROLE', 'HR_HEAD_ASSIGNED', `usr_${newEmp.id}`,
+              JSON.stringify({ hrHead: false }), JSON.stringify({ hrHead: true, name: newEmp.name }), '');
+          }
 
           provisionedUserMeta = {
             email: newEmp.email,
@@ -1222,6 +1291,12 @@ mastersRouter.put('/employees/:id', requireRoles('SUPER_ADMIN', 'HR'), async (re
       customKras,
     } = req.body;
 
+    // Only the Super Admin hands out Super Admin; only the Super Admin or the HR Head creates HR accounts
+    const canManageHr = req.userRole === 'SUPER_ADMIN' || isHrHead(req.user);
+    if (systemRole === 'SUPER_ADMIN' && req.userRole !== 'SUPER_ADMIN') {
+      return res.status(403).json({ error: 'Only a Super Admin can assign the Super Admin role.' });
+    }
+
     const empCol = getDbCollection('employees');
     const deptCol = getDbCollection('departments');
     const desCol = getDbCollection('designations');
@@ -1233,6 +1308,39 @@ mastersRouter.put('/employees/:id', requireRoles('SUPER_ADMIN', 'HR'), async (re
     const emp = await empCol.findOne({ id });
     if (!emp) {
       return res.status(404).json({ error: 'Employee not found.' });
+    }
+
+    // Junior HR can edit profile details, but status changes and HR accounts are for the HR Head
+    if (!canManageHr) {
+      // The form resends the current values on every save, so only a real change is refused
+      if (status !== undefined && (status === 'INACTIVE') !== ((emp.status ?? 'ACTIVE') === 'INACTIVE')) {
+        return res.status(403).json({ error: 'Only the HR Head can deactivate or reactivate employees.' });
+      }
+      const gateUser = await usersCol.findOne({ employeeId: id });
+      const isHrNow = gateUser?.role === 'HR';
+      if (systemRole === 'HR' && !isHrNow) {
+        return res.status(403).json({ error: 'Only the HR Head can assign the HR role.' });
+      }
+      if (isHrNow && systemRole !== undefined && systemRole !== 'HR') {
+        return res.status(403).json({ error: "Only the HR Head can change an HR account's role." });
+      }
+    }
+
+    // The HR Head follows the designation: HR department + Head of Department
+    const headUserBefore =
+      (await usersCol.findOne({ employeeId: id })) || (await usersCol.findOne({ email: (emp.email || '').toLowerCase().trim() }));
+    const isHeadNow = headUserBefore?.hrHead === true;
+    const [headDept, headDes] = await Promise.all([
+      deptCol.findOne({ id: departmentId ?? emp.departmentId }),
+      desCol.findOne({ id: designationId ?? emp.designationId }),
+    ]);
+    const wantsHrHead = isHrHeadPost(headDept, headDes) && (status ?? emp.status) !== 'INACTIVE' && provisionLogin !== false;
+    if (wantsHrHead && !isHeadNow) {
+      const refusal = await checkHrHeadAppointment(req, headUserBefore?.id);
+      if (refusal) return res.status(refusal.status).json({ error: refusal.message });
+    }
+    if (isHeadNow && !wantsHrHead && !canManageHr) {
+      return res.status(403).json({ error: "Only the Super Admin or the HR Head can change the HR Head's designation or department." });
     }
 
     const updateData: any = {};
@@ -1278,11 +1386,32 @@ mastersRouter.put('/employees/:id', requireRoles('SUPER_ADMIN', 'HR'), async (re
           employeeCode: (updateData.employeeCode || emp.employeeCode),
           name: (updateData.name || emp.name),
         });
-        updateData.currentKraTemplateId = cloned?.id;
-        updateData.currentKraTemplateName = cloned?.name;
+        if (!cloned) {
+          return res.status(400).json({ error: 'The selected KRA template no longer exists. Pick another template or build a custom scorecard.' });
+        }
+        updateData.currentKraTemplateId = cloned.id;
+        updateData.currentKraTemplateName = cloned.name;
       } else {
         updateData.currentKraTemplateId = undefined;
         updateData.currentKraTemplateName = undefined;
+      }
+    }
+    // Auto-assign: link the KRA already created or uploaded for this employee; if there is none, they have none
+    let kraAutoAssign: { assigned: boolean; name?: string } | undefined;
+    if (req.body?.autoAssignKra === true && !currentKraTemplateId && (!Array.isArray(customKras) || customKras.length === 0)) {
+      const owned = await findOwnedKraTemplate({ id: emp.id, employeeCode: String(updateData.employeeCode || emp.employeeCode) });
+      if (owned) {
+        updateData.currentKraTemplateId = owned.id;
+        updateData.currentKraTemplateName = owned.title;
+        if (!owned.employeeId) {
+          await getDbCollection('kraTemplates').updateOne(
+            { id: owned.id },
+            { $set: { employeeId: emp.id, employeeName: (updateData.name || emp.name).trim(), updatedAt: new Date().toISOString() } }
+          );
+        }
+        kraAutoAssign = { assigned: true, name: owned.title };
+      } else {
+        kraAutoAssign = { assigned: false };
       }
     }
     if (currentCtc !== undefined && currentCtc !== '') updateData.currentCtc = Number(currentCtc);
@@ -1435,7 +1564,8 @@ mastersRouter.put('/employees/:id', requireRoles('SUPER_ADMIN', 'HR'), async (re
           }
         }
       } catch (kraErr) {
-        console.warn('[MastersRoutes] Error updating custom employee KRA template:', kraErr);
+        console.error('[MastersRoutes] Error updating custom employee KRA template:', kraErr);
+        return res.status(500).json({ error: 'The KRA scorecard could not be saved, so nothing was changed. Please try again.' });
       }
     }
 
@@ -1599,7 +1729,7 @@ mastersRouter.put('/employees/:id', requireRoles('SUPER_ADMIN', 'HR'), async (re
       } else {
         // Deactivate login
         if (existingUser) {
-          await usersCol.updateOne({ id: existingUser.id }, { $set: { active: false } });
+          await usersCol.updateOne({ id: existingUser.id }, { $set: { active: false, hrHead: false } });
         }
       }
     } else {
@@ -1608,8 +1738,28 @@ mastersRouter.put('/employees/:id', requireRoles('SUPER_ADMIN', 'HR'), async (re
         if (existingUser) {
           await usersCol.updateOne(
             { id: existingUser.id },
-            { $set: { role: systemRole, roleId: `role_${systemRole.toLowerCase()}` } }
+            { $set: { role: systemRole, roleId: `role_${systemRole.toLowerCase()}`, ...(systemRole !== 'HR' ? { hrHead: false } : {}) } }
           );
+        }
+      }
+    }
+
+    // Keep the account in step with the designation: appoint, or take the title away
+    {
+      const headUser =
+        (await usersCol.findOne({ employeeId: id })) || (await usersCol.findOne({ email: (emp.email || '').toLowerCase().trim() }));
+      if (headUser) {
+        if (wantsHrHead) {
+          await usersCol.updateOne({ id: headUser.id }, { $set: { role: 'HR', roleId: 'role_hr', hrHead: true } });
+          updateData.systemRole = 'HR';
+          if (headUser.hrHead !== true) {
+            await recordAuditLog(req.user!.id, req.user!.name, req.user!.role, 'USER_ROLE', 'HR_HEAD_ASSIGNED', headUser.id,
+              JSON.stringify({ hrHead: false }), JSON.stringify({ hrHead: true, name: headUser.name }), '');
+          }
+        } else if (headUser.hrHead === true) {
+          await usersCol.updateOne({ id: headUser.id }, { $set: { hrHead: false } });
+          await recordAuditLog(req.user!.id, req.user!.name, req.user!.role, 'USER_ROLE', 'HR_HEAD_REMOVED', headUser.id,
+            JSON.stringify({ hrHead: true, name: headUser.name }), JSON.stringify({ hrHead: false }), '');
         }
       }
     }
@@ -1630,7 +1780,7 @@ mastersRouter.put('/employees/:id', requireRoles('SUPER_ADMIN', 'HR'), async (re
           updateData.pastEmployeeDate = now;
         }
         if (existingUser) {
-          await usersCol.updateOne({ id: existingUser.id }, { $set: { active: false } });
+          await usersCol.updateOne({ id: existingUser.id }, { $set: { active: false, hrHead: false } });
           updateData.hasLoginAccount = false;
           updateData.userActive = false;
         }
@@ -1706,6 +1856,7 @@ mastersRouter.put('/employees/:id', requireRoles('SUPER_ADMIN', 'HR'), async (re
       userActive: finalUser ? finalUser.active !== false : false,
       systemRole: finalUser?.role || updated.systemRole,
       userId: finalUser?.id,
+      ...(kraAutoAssign ? { kraAutoAssign } : {}),
     };
 
     res.json(enriched);
@@ -1888,7 +2039,7 @@ mastersRouter.delete('/employees/:id', requireRoles('SUPER_ADMIN'), async (req: 
  * Scans all employees, fixes any inconsistent / jumped employee codes (e.g. EMP-113 -> EMP-012, EMP-114 -> EMP-013),
  * and cascades updates to employeeReviews, appraisals, and audit logs.
  */
-mastersRouter.post('/masters/normalize-employee-codes', requireRoles('SUPER_ADMIN', 'HR'), async (req: AuthenticatedRequest, res: Response) => {
+mastersRouter.post('/masters/normalize-employee-codes', requireRoles('SUPER_ADMIN', 'HR'), requireHrHead, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const empCol = getDbCollection('employees');
     const reviewsCol = getDbCollection('employeeReviews');

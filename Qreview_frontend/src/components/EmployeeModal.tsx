@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { CustomKraScorecardModal, CustomKraRow } from './CustomKraScorecardModal';
 import { MasterDeleteModal, MasterDeleteTarget } from './MasterDeleteModal';
 import { useModalAnimation } from '../hooks/useModalAnimation';
+import { isHrHeadPost } from '../utils/hrHead';
 
 function defaultCustomKraRows(): CustomKraRow[] {
   return [
@@ -117,6 +118,11 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
 
   const { user } = useAuth();
   const isHRorAdmin = user?.role === 'SUPER_ADMIN' || user?.role === 'HR';
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+  // Junior HR can edit people, but cannot deactivate anyone or hand out the HR role
+  const isJuniorHr = user?.role === 'HR' && !user.hrHead;
+  // HR department + Head of Department designation = the HR Head (set automatically, one at a time)
+  const canAppointHrHead = isSuperAdmin || Boolean(user?.hrHead);
 
   // Dynamic Location Picker State
   const [locationDropdownOpen, setLocationDropdownOpen] = useState(false);
@@ -279,6 +285,14 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
   const [provisionLogin, setProvisionLogin] = useState(true);
   const [systemRole, setSystemRole] = useState<UserRole>('EMPLOYEE');
   const [hasUserManuallyChangedRole, setHasUserManuallyChangedRole] = useState(false);
+  // HR department + Head of Department: the account becomes the HR Head with the HR role
+  const isHrHeadPick = isHrHeadPost(
+    departments.find((d) => d.id === departmentId),
+    designations.find((d) => d.id === designationId)
+  );
+  useEffect(() => {
+    if (isHrHeadPick) setSystemRole('HR');
+  }, [isHrHeadPick]);
   const [initialPassword, setInitialPassword] = useState(generateDefaultTempPassword);
   const [showPassword, setShowPassword] = useState(false);
 
@@ -328,7 +342,9 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
 
     const tplId = targetEmp.currentKraTemplateId;
     if (!tplId) {
-      setKraAssignmentMode('CUSTOM');
+      // No KRA yet: show "Auto-assign" (the employee gets whatever KRA is created or uploaded for them)
+      setKraAssignmentMode('TEMPLATE');
+      setCurrentKraTemplateId('');
       setCustomKras(defaultCustomKraRows());
       kraHydratedForRef.current = sessionKey;
       return;
@@ -336,7 +352,14 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
 
     const tpl = availableTemplates.find((t) => t.id === tplId);
     if (!tpl) {
-      // Templates haven't finished loading yet — try again next render.
+      if (availableTemplates.length > 0) {
+        // The assigned scorecard no longer exists: treat the employee as having none (Auto-assign)
+        setKraAssignmentMode('TEMPLATE');
+        setCurrentKraTemplateId('');
+        setCustomKras(defaultCustomKraRows());
+        kraHydratedForRef.current = sessionKey;
+      }
+      // else: templates haven't finished loading yet, try again next render.
       return;
     }
 
@@ -731,18 +754,6 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
       });
   })();
 
-  // Auto-select KRA template matching department or designation if not set
-  useEffect(() => {
-    if (!currentKraTemplateId && availableTemplates.length > 0) {
-      const matching = availableTemplates.find(
-        (t) => (designationId && t.designationId === designationId) || (departmentId && t.departmentId === departmentId)
-      );
-      if (matching) {
-        setCurrentKraTemplateId(matching.id);
-      }
-    }
-  }, [departmentId, designationId, availableTemplates, currentKraTemplateId]);
-
   // Keyboard accessibility
   useEffect(() => {
     if (!isOpen) return;
@@ -900,7 +911,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             : [managerId, secondaryManagerId].filter(Boolean);
           const finalPrimaryManagerId = finalManagerIds[0] || undefined;
 
-          await api.updateEmployee(targetEmp.id, {
+          const saved = await api.updateEmployee(targetEmp.id, {
             employeeCode: employeeCode.trim().toUpperCase(),
             name: name.trim(),
             email: email.trim(),
@@ -921,6 +932,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             reportsDirectlyToHod,
             hodId: hodId || undefined,
             currentKraTemplateId: kraAssignmentMode === 'TEMPLATE' ? currentKraTemplateId || undefined : undefined,
+            autoAssignKra: kraAssignmentMode === 'TEMPLATE' && !currentKraTemplateId ? true : undefined,
             customKras: validCustomKras,
             currentCtc: parsedCtc,
             currency,
@@ -936,6 +948,13 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             toast.success(`${name.trim()} (${employeeCode.trim()}) successfully rehired and reactivated!`, 'Employee Rehired');
           } else {
             toast.success(`Profile updated for ${name.trim()} (${employeeCode.trim()}).`, 'Employee Saved');
+          }
+          // Auto-assign: say what happened, since it is otherwise invisible
+          const auto = (saved as any)?.kraAutoAssign as { assigned: boolean; name?: string } | undefined;
+          if (auto?.assigned) {
+            toast.success(`KRA auto-assigned: ${auto.name}.`, 'KRA Assigned');
+          } else if (auto) {
+            toast.info('No KRA has been created or uploaded for this employee yet, so none is assigned. It will be assigned automatically once one is.', 'No KRA yet');
           }
         }
 
@@ -968,6 +987,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
           reportsDirectlyToHod,
           hodId: hodId || undefined,
           currentKraTemplateId: kraAssignmentMode === 'TEMPLATE' ? currentKraTemplateId || undefined : undefined,
+          autoAssignKra: kraAssignmentMode === 'TEMPLATE' && !currentKraTemplateId ? true : undefined,
           customKras: validCustomKras,
           currentCtc: parsedCtc,
           currency,
@@ -1766,10 +1786,14 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                       { key: 'INACTIVE', label: 'Inactive / Relieved', icon: UserMinus, activeClass: 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-700 ring-1 ring-rose-500/20' },
                     ].map(({ key, label, icon: Icon, activeClass }) => {
                       const isSelected = status === key;
+                      // Moving someone to or from Inactive is the HR Head's call
+                      const headOnly = isJuniorHr && (key === 'INACTIVE' || employeeToEdit?.status === 'INACTIVE');
                       return (
                         <button
                           key={key}
                           type="button"
+                          disabled={headOnly}
+                          title={headOnly ? 'Only the HR Head can deactivate or reactivate employees' : undefined}
                           onClick={() => {
                             setStatus(key as any);
                             if (key === 'PROBATION') {
@@ -1788,7 +1812,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                               setInitialPassword(`Welcome@${new Date().getFullYear()}`);
                             }
                           }}
-                          className={`py-2 px-2.5 text-xs font-semibold rounded-xl border transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                          className={`py-2 px-2.5 text-xs font-semibold rounded-xl border transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                             isSelected
                               ? activeClass
                               : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-750'
@@ -1800,6 +1824,11 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                       );
                     })}
                   </div>
+                  {isJuniorHr && (
+                    <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      Only the HR Head can deactivate or reactivate employees.
+                    </p>
+                  )}
                 </div>
 
                 {/* Relieving / Exit Date Field */}
@@ -2015,7 +2044,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                       className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-600/10 focus:border-indigo-500 font-medium disabled:opacity-60 disabled:cursor-not-allowed disabled:bg-slate-100 dark:disabled:bg-slate-800/60"
                     >
                       <option value="">Auto-assign / default template</option>
-                      {availableTemplates.map((t) => (
+                      {availableTemplates.filter((t) => (!t.employeeId && !t.employeeCode) || t.id === currentKraTemplateId).map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.title || t.name} ({t.departmentName || 'General'})
                         </option>
@@ -2147,7 +2176,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                     </label>
                     <select
                       required
-                      disabled={isInactive}
+                      disabled={isInactive || isHrHeadPick || (isJuniorHr && employeeToEdit?.systemRole === 'HR')}
                       value={systemRole}
                       onChange={(e) => {
                         setSystemRole(e.target.value as UserRole);
@@ -2158,9 +2187,23 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                       <option value="EMPLOYEE">EMPLOYEE (self-assessment & KRA tracker)</option>
                       <option value="MANAGER">MANAGER (reviewer & scoring)</option>
                       <option value="HOD">HOD (department secondary calibration)</option>
-                      <option value="HR">HR (people operations & approvals)</option>
-                      <option value="SUPER_ADMIN">SUPER_ADMIN (system administrator)</option>
+                      <option value="HR" disabled={isJuniorHr && systemRole !== 'HR'}>HR (people operations & approvals)</option>
+                      {(isSuperAdmin || systemRole === 'SUPER_ADMIN') && (
+                        <option value="SUPER_ADMIN" disabled={!isSuperAdmin}>SUPER_ADMIN (system administrator)</option>
+                      )}
                     </select>
+                    {isJuniorHr && (
+                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Only the HR Head can create or change HR accounts.</p>
+                    )}
+                    {isHrHeadPick && (
+                      <p className="mt-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-2 text-[11px] text-indigo-800 dark:text-indigo-200">
+                        {employeeToEdit?.hrHead
+                          ? 'This person is the HR Head.'
+                          : canAppointHrHead
+                            ? 'Human Resources + Head of Department makes this person the HR Head. The role is set to HR automatically, and only one HR Head is allowed.'
+                            : 'Only the Super Admin or the HR Head can appoint the HR Head.'}
+                      </p>
+                    )}
                   </div>
 
                   {/* Initial Password */}

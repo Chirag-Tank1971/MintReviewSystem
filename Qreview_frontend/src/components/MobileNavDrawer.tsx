@@ -84,7 +84,7 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = ({
   // Both lists derive from the shared NAV_ITEMS registry (frontend/src/config/navigation.ts)
   // instead of hand-duplicating labels/icons/roles here — see that file's header comment for why.
   const visibleNavItems = NAV_ITEMS.filter(
-    (item) => isNavItemVisible(item, userRole) && (item.id !== 'sales_champs' || showSalesChamps || showAchievement)
+    (item) => isNavItemVisible(item, userRole, user?.hrHead) && (item.id !== 'sales_champs' || showSalesChamps || showAchievement)
   );
   const primaryNavItems = visibleNavItems.filter((item) => item.mobileSection === 'primary');
   const adminNavItems = visibleNavItems.filter((item) => item.mobileSection === 'admin');

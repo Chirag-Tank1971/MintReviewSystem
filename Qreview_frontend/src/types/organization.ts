@@ -68,6 +68,8 @@ export interface Employee {
   hasLoginAccount?: boolean;
   userActive?: boolean;
   systemRole?: UserRole;
+  /** True for the one HR account the Super Admin has named HR Head. */
+  hrHead?: boolean;
   userId?: string;
   lastAppraisalDate?: string;
   confirmationDate?: string;

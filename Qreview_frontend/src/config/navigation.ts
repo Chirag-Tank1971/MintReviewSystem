@@ -34,6 +34,8 @@ export interface NavItemConfig {
   subtitle?: string | ((role?: UserRole) => string);
   icon: ComponentType<{ className?: string }>;
   roles: UserRole[];
+  /** HR accounts see this only when they are the HR Head (Super Admin always sees it). */
+  hrHeadOnly?: boolean;
   isAiBadge?: boolean;
 }
 
@@ -166,6 +168,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     subtitle: 'Move master data in and out with Excel or CSV',
     icon: Upload,
     roles: ['SUPER_ADMIN', 'HR'],
+    hrHeadOnly: true,
   },
   {
     id: 'audit',
@@ -196,8 +199,10 @@ export function getNavSubtitle(item: NavItemConfig, role?: UserRole): string | u
   return typeof item.subtitle === 'function' ? item.subtitle(role) : item.subtitle;
 }
 
-export function isNavItemVisible(item: NavItemConfig, role?: UserRole): boolean {
-  return !role || item.roles.includes(role);
+export function isNavItemVisible(item: NavItemConfig, role?: UserRole, hrHead?: boolean): boolean {
+  if (!role) return true;
+  if (!item.roles.includes(role)) return false;
+  return !(item.hrHeadOnly && role === 'HR' && !hrHead);
 }
 
 /** The view a role lands on after login, and the fallback when a view isn't permitted. */

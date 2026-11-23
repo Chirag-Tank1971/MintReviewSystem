@@ -72,6 +72,8 @@ export interface User {
   lastLoginAt?: string;
   mustChangePassword?: boolean;
   tokenVersion?: number;
+  /** The single HR Head: an HR account the Super Admin has flagged. Junior HR leave this unset. */
+  hrHead?: boolean;
   createdAt: string;
 }
 

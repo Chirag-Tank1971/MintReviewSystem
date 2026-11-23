@@ -278,7 +278,10 @@ export const EmployeeDirectory: React.FC<EmployeeDirectoryProps> = ({
     }
   };
 
-  if (loading) {
+  // Only show the full-page skeleton on the very first load. Reloading after a save must keep the
+  // page (and the open edit form inside it) mounted, otherwise the form is destroyed mid-close and
+  // reappears as if it never closed.
+  if (loading && employees.length === 0) {
     return <PageSkeletonLoader variant="table" rowCount={7} />;
   }
 
@@ -514,7 +517,7 @@ export const EmployeeDirectory: React.FC<EmployeeDirectoryProps> = ({
                                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
                               >
                                 <Key className="w-2.5 h-2.5 text-indigo-500 dark:text-indigo-400" />
-                                {emp.systemRole || 'Portal Active'}
+                                {emp.hrHead ? 'HR HEAD' : emp.systemRole || 'Portal Active'}
                               </span>
                             </div>
                           )}
@@ -681,7 +684,7 @@ export const EmployeeDirectory: React.FC<EmployeeDirectoryProps> = ({
                                     title={`Portal Sign-In Active (${emp.systemRole || 'User'})`}
                                   >
                                     <Key className="w-2.5 h-2.5 text-indigo-500 dark:text-indigo-400" />
-                                    {emp.systemRole || 'Portal Active'}
+                                    {emp.hrHead ? 'HR HEAD' : emp.systemRole || 'Portal Active'}
                                   </span>
                                 </div>
                               )}

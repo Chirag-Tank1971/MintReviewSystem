@@ -57,7 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       (item) =>
         item.group === title &&
         item.inSidebar !== false &&
-        isNavItemVisible(item, role) &&
+        isNavItemVisible(item, role, user?.hrHead) &&
         (item.id !== 'sales_champs' || showSalesChamps || showAchievement)
     ),
   })).filter((group) => group.items.length > 0);
@@ -136,7 +136,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
                 <div className="truncate flex-1 min-w-0">
                   <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">{user.name}</div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 truncate">{user.role}</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 truncate">{user.role === 'HR' && user.hrHead ? 'HR Head' : user.role}</div>
                 </div>
               </div>
             )}

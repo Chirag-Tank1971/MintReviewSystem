@@ -159,6 +159,7 @@ authRouter.post('/login', validateBody(LoginSchema), async (req: Request, res: R
       lastLoginAt: new Date().toISOString(),
       mustChangePassword: (user as any).mustChangePassword,
       tokenVersion: tokenVersion,
+      hrHead: (user as any).hrHead === true,
       createdAt: user.createdAt,
     };
 
@@ -197,6 +198,7 @@ authRouter.get('/me', authenticateToken, async (req: AuthenticatedRequest, res: 
     lastLoginAt: req.user.lastLoginAt,
     mustChangePassword: (req.user as any).mustChangePassword ?? false,
     tokenVersion: req.user.tokenVersion,
+    hrHead: (req.user as any).hrHead === true,
     createdAt: req.user.createdAt,
   };
 
@@ -342,6 +344,7 @@ authRouter.post(
         avatarUrl: targetUser.avatarUrl,
         lastLoginAt: new Date().toISOString(),
         tokenVersion,
+        hrHead: (targetUser as any).hrHead === true,
         createdAt: targetUser.createdAt,
       };
 
@@ -453,6 +456,7 @@ authRouter.post('/refresh', async (req: Request, res: Response) => {
       lastLoginAt: user.lastLoginAt,
       mustChangePassword: (user as any).mustChangePassword,
       tokenVersion: currentVersion,
+      hrHead: (user as any).hrHead === true,
       createdAt: user.createdAt,
     };
 
@@ -581,6 +585,7 @@ authRouter.put(
         lastLoginAt: req.user.lastLoginAt,
         mustChangePassword: false,
         tokenVersion: updatedTokenVersion,
+        hrHead: (req.user as any).hrHead === true,
         createdAt: req.user.createdAt,
       };
 

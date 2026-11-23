@@ -406,6 +406,20 @@ export async function authenticateToken(req: AuthenticatedRequest, res: Response
   next();
 }
 
+/** The HR Head is an HR account the Super Admin has flagged with `hrHead`. There is at most one. */
+export function isHrHead(user?: { role?: string; hrHead?: boolean } | null): boolean {
+  return user?.role === 'HR' && user.hrHead === true;
+}
+
+/** Super Admin and the HR Head only: junior HR are refused. Use after authenticateToken. */
+export function requireHrHead(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  if (!req.user || !req.userRole) {
+    return res.status(401).json({ error: 'Authentication required.' });
+  }
+  if (req.userRole === 'SUPER_ADMIN' || isHrHead(req.user)) return next();
+  return res.status(403).json({ error: 'Forbidden: this action is limited to the HR Head.' });
+}
+
 /**
  * Step 2: Role Authorization Middleware
  * Verifies that the authenticated user possesses one of the allowed roles.

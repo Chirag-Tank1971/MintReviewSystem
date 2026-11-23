@@ -170,10 +170,10 @@ function AppContent() {
     setPipConfig(null);
 
     // If current view is not permitted for the user's role, automatically redirect to their home view
-    if (user?.role && !isViewPermitted(currentView, user.role)) {
+    if (user?.role && !isViewPermitted(currentView, user.role, user.hrHead)) {
       setView(homeView, true);
     }
-  }, [user?.id, user?.role, currentView, homeView, setView]);
+  }, [user?.id, user?.role, user?.hrHead, currentView, homeView, setView]);
 
   if (isLoading) {
     return (

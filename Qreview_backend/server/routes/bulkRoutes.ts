@@ -1,7 +1,7 @@
 import { Router, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { getDbCollection } from '../db.js';
-import { AuthenticatedRequest, authenticateToken, requireRoles } from '../auth.js';
+import { AuthenticatedRequest, authenticateToken, requireRoles, requireHrHead } from '../auth.js';
 import { resyncUnscoredReviewKraSnapshots, syncEmployeeAppraisalsAndReviews } from '../syncHelpers.js';
 import {
   BulkDatasetType,
@@ -17,6 +17,8 @@ export const bulkRouter = Router();
 // Apply auth to all bulk endpoints - Bulk operations strictly restricted to Super Admin and HR
 bulkRouter.use(authenticateToken);
 bulkRouter.use(requireRoles('SUPER_ADMIN', 'HR'));
+// Bulk import and export touch every record, so they are limited to the HR Head
+bulkRouter.use(requireHrHead);
 
 // ==========================================
 // 1. TEMPLATE SCHEMAS & SAMPLE DATA
