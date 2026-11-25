@@ -539,6 +539,7 @@ async function buildMyReview(
     ratingBand: bandOf(rollup.avgScore),
     scoreHistory: evaluated.slice(-6).map((r) => ({ periodName: r.reviewPeriodName, score: r.finalScore || 0 })),
     kras,
+    ratedPeriodName: latestEvaluated?.reviewPeriodName,
     nextAppraisal,
     activePip: await getActivePipForEmployee(employee.id),
   };

@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, ArrowRight, Award, Calendar, ClipboardList, Clock, Download, FileText, Target, Trophy } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Award, Calendar, ClipboardList, Clock, FileText } from 'lucide-react';
 import type {
   DashboardAdminOverview,
   DashboardHodOverview,
@@ -10,8 +10,6 @@ import type {
   PerformanceImprovementPlan,
 } from '../../types';
 import { cn } from '../../utils/cn';
-import { api } from '../../services/api';
-import { downloadChampsPdf } from '../../utils/salesChampsExport';
 import {
   Card,
   DatesCard,
@@ -59,7 +57,7 @@ function hrDates(hr: DashboardHrOverview | null | undefined) {
 
 const STEPS = ['Self-assessment', 'Manager', 'HOD', 'HR', 'Done'];
 
-const MyReviewCard: React.FC<{ me: DashboardMyReview; data: DashboardSummary; onNavigate: Navigate; className?: string }> = ({
+export const MyReviewCard: React.FC<{ me: DashboardMyReview; data: DashboardSummary; onNavigate: Navigate; className?: string }> = ({
   me,
   data,
   onNavigate,
@@ -152,7 +150,7 @@ const Sparkline: React.FC<{ values: number[] }> = ({ values }) => {
   );
 };
 
-const MyScoreCard: React.FC<{ me: DashboardMyReview; className?: string }> = ({ me, className }) => {
+export const MyScoreCard: React.FC<{ me: DashboardMyReview; className?: string }> = ({ me, className }) => {
   const history = me.scoreHistory.slice(-6);
   const last = history[history.length - 1]?.score;
   const prev = history[history.length - 2]?.score;
@@ -195,7 +193,7 @@ const APPRAISAL_STATUS: Record<string, string> = {
   MANAGER_RECOMMENDED: 'Recommended by manager',
 };
 
-const MyAppraisalCard: React.FC<{ me: DashboardMyReview; onOpenLetter: () => void; className?: string }> = ({ me, onOpenLetter, className }) => {
+export const MyAppraisalCard: React.FC<{ me: DashboardMyReview; onOpenLetter: () => void; className?: string }> = ({ me, onOpenLetter, className }) => {
   const a = me.activeAppraisal;
   return (
     <Card title="Annual appraisal" className={className}>
@@ -248,34 +246,6 @@ const MyAppraisalCard: React.FC<{ me: DashboardMyReview; onOpenLetter: () => voi
   );
 };
 
-const MyKrasCard: React.FC<{ me: DashboardMyReview; onNavigate: Navigate; className?: string }> = ({ me, onNavigate, className }) => (
-  <Card
-    title="My KRAs"
-    subtitle={me.kras.length ? `${me.kras.length} goals · weights add up to ${me.kras.reduce((s, k) => s + (k.weight || 0), 0)}%` : undefined}
-    action={{ label: 'Details', onClick: () => onNavigate('reviews') }}
-    className={className}
-  >
-    {me.kras.length === 0 ? (
-      <p className="text-xs text-slate-500 dark:text-slate-400">No KRAs assigned yet.</p>
-    ) : (
-      <ul className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3">
-        {me.kras.map((k) => (
-          <li key={k.title} className="flex items-center gap-3 min-w-0">
-            <Target className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
-            <span className="flex-1 min-w-0 text-sm text-slate-800 dark:text-slate-200 truncate" title={k.title}>
-              {k.title}
-            </span>
-            <span className="text-xs text-slate-400 tabular-nums">{k.weight}%</span>
-            <span className="w-10 text-right text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-300">
-              {k.lastRating ? `${k.lastRating}` : '–'}
-            </span>
-          </li>
-        ))}
-      </ul>
-    )}
-  </Card>
-);
-
 function getLatestGoalRating(plan: PerformanceImprovementPlan, goalId: string): { label: string; tone: string } {
   if (plan.checkIns && plan.checkIns.length > 0) {
     for (let i = plan.checkIns.length - 1; i >= 0; i--) {
@@ -303,7 +273,7 @@ function getLatestGoalRating(plan: PerformanceImprovementPlan, goalId: string): 
   return { label: 'Pending', tone: 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700' };
 }
 
-const ImprovementPlanCard: React.FC<{ plan: PerformanceImprovementPlan; onNavigate: Navigate; className?: string }> = ({
+export const ImprovementPlanCard: React.FC<{ plan: PerformanceImprovementPlan; onNavigate: Navigate; className?: string }> = ({
   plan,
   onNavigate,
   className,
@@ -442,120 +412,6 @@ const ImprovementPlanCard: React.FC<{ plan: PerformanceImprovementPlan; onNaviga
     </section>
   );
 };
-
-export const EmployeeChampsCard: React.FC<{ employeeId?: string; onNavigate: Navigate; className?: string }> = ({
-  employeeId,
-  onNavigate,
-  className,
-}) => {
-  const [report, setReport] = React.useState<any | null>(null);
-  const [loading, setLoading] = React.useState(true);
-  const [downloading, setDownloading] = React.useState(false);
-
-  React.useEffect(() => {
-    if (!employeeId) {
-      setLoading(false);
-      return;
-    }
-    api
-      .getMySalesChampsReports(employeeId)
-      .then((docs) => {
-        if (Array.isArray(docs) && docs.length > 0) {
-          setReport(docs[0]);
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [employeeId]);
-
-  if (loading || !report) return null;
-
-  const handleDownload = async () => {
-    setDownloading(true);
-    try {
-      await downloadChampsPdf({
-        employeeName: report.employeeName,
-        financialYear: report.financialYear,
-        fyDateRange: report.fyDateRange,
-        publishedDate: report.publishedDate,
-        gm2TargetCr: report.gm2TargetCr,
-        slabs: report.slabs,
-        mintValue: report.mintValue,
-        incentiveSchemeName: report.incentiveSchemeName,
-        rules: report.rules,
-        customRuleText: report.customRuleText,
-      });
-    } finally {
-      setDownloading(false);
-    }
-  };
-
-  return (
-    <Card
-      title={`MINT Champs — ${report.financialYear}`}
-      subtitle="Your officially approved and locked sales incentive scheme"
-      className={cn(
-        'border-amber-200 dark:border-amber-900/50 bg-gradient-to-r from-amber-50/60 via-white to-amber-50/30 dark:from-amber-950/20 dark:via-slate-900 dark:to-slate-900',
-        className
-      )}
-    >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mt-1">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
-            <Trophy className="w-5 h-5" />
-          </div>
-          <div>
-            <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">GM2 Bottom Line Target</span>
-            <p className="text-xl font-black text-amber-700 dark:text-amber-400">
-              ₹{report.gm2TargetCr}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onNavigate('sales_champs')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-750 cursor-pointer shadow-2xs"
-          >
-            View scheme <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            disabled={downloading}
-            onClick={handleDownload}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer disabled:opacity-50 shadow-2xs"
-          >
-            <Download className="w-3.5 h-3.5" /> {downloading ? 'Downloading…' : 'PDF'}
-          </button>
-        </div>
-      </div>
-    </Card>
-  );
-};
-
-export const EmployeeDashboard: React.FC<{ data: DashboardSummary; me: DashboardMyReview; onNavigate: Navigate; onOpenLetter: () => void }> = ({
-  data,
-  me,
-  onNavigate,
-  onOpenLetter,
-}) => (
-  <div className="space-y-4">
-    {me.activePip && (me.activePip.status === 'ACTIVE' || me.activePip.status === 'EXTENDED') && (
-      <ImprovementPlanCard plan={me.activePip} onNavigate={onNavigate} />
-    )}
-    <EmployeeChampsCard employeeId={me.employee?.id} onNavigate={onNavigate} />
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
-      <MyReviewCard me={me} data={data} onNavigate={onNavigate} className="lg:col-span-2" />
-      <MyScoreCard me={me} />
-    </div>
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
-      <TodoCard tasks={data.tasks} onNavigate={onNavigate} className="lg:col-span-2" />
-      <MyAppraisalCard me={me} onOpenLetter={onOpenLetter} />
-    </div>
-    <MyKrasCard me={me} onNavigate={onNavigate} />
-  </div>
-);
 
 /* =========================================================================
    Team / Department PIP Highlight Card

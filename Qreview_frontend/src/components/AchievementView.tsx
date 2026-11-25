@@ -130,7 +130,8 @@ export const AchievementView: React.FC<Props> = ({ employees, departments }) => 
       setOpenIds((cur) => {
         const next = cur.filter((id) => data.some((r) => r.id === id));
         if (keepId && data.some((r) => r.id === keepId) && !next.includes(keepId)) next.push(keepId);
-        if (isFirstLoad && !next.length && data[0]?.id) next.push(data[0].id);
+        // HR/Admin lists start collapsed; a BDM has a single report, so theirs opens on its own
+        if (isFirstLoad && !manages && !next.length && data[0]?.id) next.push(data[0].id);
         return next;
       });
     } catch (err: any) {

@@ -158,7 +158,7 @@ export const QuarterlyReviewView: React.FC<QuarterlyReviewViewProps> = ({
   const [showMoreFilters, setShowMoreFilters] = useState<boolean>(false);
 
   // View & Pagination
-  const [viewMode, setViewMode] = useState<'cards' | 'table'>('table');
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(10);
   const isMobile = useIsMobile();

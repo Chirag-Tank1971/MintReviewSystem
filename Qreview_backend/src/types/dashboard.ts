@@ -116,6 +116,8 @@ export interface DashboardMyReview {
   ratingBand: string | null;
   scoreHistory: { periodName: string; score: number }[];
   kras: { title: string; weight: number; lastRating?: number; description?: string; target?: string }[];
+  /** Name of the quarterly review the KRA ratings above come from (the latest evaluated one). */
+  ratedPeriodName?: string;
   nextAppraisal: { month: number; year: number; cycleName?: string } | null;
   activePip?: PerformanceImprovementPlan | null;
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Trophy, Plus, Search, RefreshCw, Lock, CheckCircle2,
   Download, Printer, Pencil, Loader2, Trash2, AlertTriangle, ChevronRight,
@@ -248,9 +248,8 @@ export const SalesChampsView: React.FC<Props> = ({ employees, departments }) => 
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('ALL');
   const [fyFilter, setFyFilter] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
-  // Expanded report sections (HR/Admin list); the first one opens on first load
+  // Expanded report sections (HR/Admin list); all start collapsed
   const [openIds, setOpenIds] = useState<string[]>([]);
-  const initialised = useRef(false);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingReport, setEditingReport] = useState<SalesChampsReport | null>(null);
@@ -267,12 +266,8 @@ export const SalesChampsView: React.FC<Props> = ({ employees, departments }) => 
         // create form can see every existing report to block duplicates
         const data = await api.getSalesChampsReports();
         setReports(data || []);
-        // Read and flip the flag here, not inside the updater: React may run an updater twice
-        const isFirstLoad = !initialised.current;
-        initialised.current = true;
         setOpenIds((cur) => {
           const next = cur.filter((id) => (data || []).some((r: SalesChampsReport) => r.id === id));
-          if (isFirstLoad && !next.length && data?.[0]?.id) next.push(data[0].id);
           return next;
         });
       } else if (user?.employeeId) {

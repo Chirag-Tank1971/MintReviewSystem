@@ -208,7 +208,7 @@ export const KraManagementView: React.FC<KraManagementViewProps> = ({
     return true;
   });
 
-  const currentOpen = openIds ?? (filteredTemplates[0] ? [filteredTemplates[0].id] : []);
+  const currentOpen = openIds ?? [];
   const toggleTemplate = (id: string) =>
     setOpenIds(currentOpen.includes(id) ? currentOpen.filter((x) => x !== id) : [...currentOpen, id]);
   const allOpen = filteredTemplates.length > 0 && filteredTemplates.every((tm) => currentOpen.includes(tm.id));

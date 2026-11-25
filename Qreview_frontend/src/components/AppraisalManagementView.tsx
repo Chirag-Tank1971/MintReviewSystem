@@ -96,7 +96,7 @@ export const AppraisalManagementView: React.FC<AppraisalManagementViewProps> = (
   initialConfig,
   onClearInitialConfig,
 }) => {
-  const [viewMode, setViewMode] = useState<'cards' | 'table'>('table');
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const isMobile = useIsMobile();
   // A wide data table is unusable on a phone regardless of the desktop-oriented toggle
   // above — force cards on small screens while still respecting the user's choice on desktop.
