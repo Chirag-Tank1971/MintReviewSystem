@@ -24,7 +24,7 @@ export function useHasSalesChamps(role?: UserRole, employeeId?: string): boolean
     }
     cache.get(employeeId)!.then((v) => alive && setHas(v));
     return () => { alive = false; };
-  }, [manages, employeeId]);
+  }, [manages, employeeId]);-``
 
   return manages || has;
 }
